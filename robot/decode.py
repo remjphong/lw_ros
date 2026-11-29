@@ -142,6 +142,9 @@ def scheduler(events):
                 current = incoming
             run_start = stamp
             switch_start = incoming = None
+        elif name in ("STAGE_BEGIN", "STAGE_END"):
+            require(switch_start is None and current == task,
+                    f"{name} from task {task} while it was not running at row {row.order}")
         elif name == "IDLE_IN":
             require(idle_start is None, "duplicate IDLE_IN")
             idle_start = (stamp, task)
@@ -260,6 +263,36 @@ def pipeline(by_name, slices):
     }
 
 
+def background_workload(by_name, slices, scenario, low, high):
+    pipeline_tasks = {row.task for row in by_name["STAGE_BEGIN"]}
+    idle_tasks = {row.task for row in by_name["IDLE_IN"]}
+    runs = by_name["RUN"]
+    other = {row.task for row in runs} - pipeline_tasks - idle_tasks
+    if scenario == "demo":
+        require(not other, "unexpected background dispatch in demo")
+        return {}
+    require(len(other) == 1, "expected one separately dispatched background task")
+    task, = other
+    dispatch = [row.us for row in runs if row.task == task]
+    require(len(dispatch) >= 2, "missing periodic background dispatch")
+    period = 10_000
+    budget = 2_000 if scenario == "load" else 6_000
+    # Compare completed dispatch-to-dispatch periods inside the measurement window.
+    # The guest releases on 1 ms ticks; allow one tick for dispatch phase and cost.
+    cycles = [(a, b) for a, b in zip(dispatch, dispatch[1:]) if low <= a < b <= high]
+    require(len(cycles) >= (high - low) // period - 1, "insufficient background periods")
+    durations, cpu = [], []
+    for a, b in cycles:
+        durations.append(b - a)
+        cpu.append(sum(overlap(start, end, a, b) for start, end in slices[task]))
+    require(all(abs(duration - period) <= 1000 for duration in durations),
+            "background dispatch period differs from 10 ticks")
+    require(all(abs(used - budget) <= 1000 for used in cpu),
+            "background CPU time inconsistent with scenario budget")
+    return {"background": {"task": task, "period_us": distribution(durations, "us"),
+                           "cpu_us": distribution(cpu, "us"), "budget_us": budget}}
+
+
 def memory(text, stack):
     sections = {}
     for line in text.splitlines():
@@ -292,6 +325,7 @@ def decode(text, scenario, *, synthetic=False, sha=None):
     extra = {}
     if scenario in PIPELINE:
         low, high, extra = pipeline(by_name, slices)
+        extra.update(background_workload(by_name, slices, scenario, low, high))
         require(idle, "no idle intervals recorded for pipeline")
     else:
         low, high = (preempt if scenario == "preempt" else ipc)(by_name)
