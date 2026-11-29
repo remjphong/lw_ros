@@ -1,40 +1,69 @@
-"""Stream guest UART until a complete terminal result or a bounded timeout."""
+"""Run the guest until it emits a complete UART result line."""
+
 import os
+import re
 import selectors
 import subprocess
 import sys
 import time
 
-def run(elf):
-    command = ["qemu-system-arm", "-M", "lm3s6965evb", "-nographic",
-               "-monitor", "none", "-serial", "stdio", "-kernel", elf]
-    deadline = time.monotonic() + int(os.getenv("QEMU_TIMEOUT", "60"))
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+RESULT = re.compile(rb"RESULT (PASS|FAIL)(?:[ \t]+[^\r\n]*)?")
+
+
+def main():
+    deadline = time.monotonic() + float(sys.argv[1])
+    status = None
+    timed_out = False
     pending = b""
-    try:
-        with selectors.DefaultSelector() as poll:
-            poll.register(proc.stdout, selectors.EVENT_READ)
-            while time.monotonic() < deadline:
-                if not poll.select(max(0, deadline - time.monotonic())):
-                    break
-                chunk = os.read(proc.stdout.fileno(), 4096)
-                if not chunk:
-                    print("QEMU exited before result", file=sys.stderr)
-                    return 1
-                pending += chunk
-                while b"\n" in pending:
-                    line, pending = pending.split(b"\n", 1)
-                    print(line.decode(errors="replace").rstrip(), flush=True)
-                    words = line.split()
-                    if words[:2] == [b"RESULT", b"FAIL"]:
-                        return 1
-                    if words[:2] == [b"RESULT", b"PASS"]:
-                        return 0
-        print("QEMU timeout", file=sys.stderr)
+    with subprocess.Popen(sys.argv[2:], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE) as guest:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(guest.stdout, selectors.EVENT_READ)
+                while status is None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        timed_out = True
+                        break
+                    chunk = os.read(guest.stdout.fileno(), 8192)
+                    if not chunk:
+                        break
+                    sys.stdout.buffer.write(chunk)
+                    sys.stdout.buffer.flush()
+                    *lines, pending = (pending + chunk).split(b"\n")
+                    for line in lines:
+                        match = RESULT.fullmatch(line.rstrip(b"\r"))
+                        if match:
+                            if status is not None:
+                                status = b"FAIL"
+                                break
+                            status = match.group(1)
+        finally:
+            if guest.poll() is None:
+                guest.terminate()
+            try:
+                code = guest.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                guest.kill()
+                guest.wait()
+                print("QEMU did not terminate cleanly", file=sys.stderr)
+                return 1
+
+    if timed_out:
+        print("QEMU timed out before a UART result", file=sys.stderr)
         return 124
-    finally:
-        proc.kill()
-        proc.wait()
+    if code:
+        print(f"QEMU exit status {code}", file=sys.stderr)
+        return 1
+    if status != b"PASS":
+        print("Expected UART marker RESULT PASS", file=sys.stderr)
+        return 1
+    return 0
+
 
 if __name__ == "__main__":
-    sys.exit(run(sys.argv[1]))
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))

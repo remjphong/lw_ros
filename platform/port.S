@@ -1,42 +1,48 @@
 .syntax unified
 .cpu cortex-m3
 .thumb
-.section .vectors,"a"
-.word _msp,reset_handler
-.rept 9
-.word fault_handler
-.endr
-.word svc_handler,fault_handler,0,pendsv_handler,systick_handler
-.text
-.thumb_func
+
+.section .text.port_start, "ax", %progbits
 .global port_start
+.thumb_func
 port_start:
-  svc #0
-  b .
+    /* SVC must be able to activate. This call never returns to boot code. */
+    cpsie i
+    svc #0
+    b Default_Handler
+
+.section .text.SVC_Handler, "ax", %progbits
+.global SVC_Handler
 .thumb_func
-svc_handler:
-  cpsid i
-  movs r0,#0
-  bl os_switch
-  ldmia r0!,{r4-r11}
-  msr psp,r0
-  ldr r1,=0xe000e010
-  movs r2,#7
-  str r2,[r1]
-  cpsie i
-  ldr lr,=0xfffffffd
-  bx lr
+SVC_Handler:
+    cpsid i
+    movs r0, #0
+    bl os_switch
+    ldmia r0!, {r4-r11}
+    msr psp, r0
+    bl port_enable_kernel_tick
+    /* The call above preserves the newly loaded r4-r11 by AAPCS. */
+    ldr r0, =__msp_top
+    msr msp, r0
+    ldr lr, =0xfffffffd      /* Thread mode, PSP, basic hardware frame */
+    cpsie i
+    bx lr
+
+.section .text.PendSV_Handler, "ax", %progbits
+.global PendSV_Handler
 .thumb_func
-pendsv_handler:
-  cpsid i
-  push {r0,lr}
-  bl switch_begin
-  mrs r0,psp
-  stmdb r0!,{r4-r11}
-  bl os_switch
-  ldmia r0!,{r4-r11}
-  msr psp,r0
-  bl switch_end
-  pop {r0,lr}
-  cpsie i
-  bx lr
+PendSV_Handler:
+    cpsid i
+    push {r0, lr}            /* Keep MSP aligned and preserve EXC_RETURN. */
+    bl port_switch_begin
+    mrs r0, psp
+    stmdb r0!, {r4-r11}
+    bl os_switch
+    push {r0, r1}            /* Save the next stack pointer across the hook. */
+    bl port_switch_end
+    pop {r0, r1}
+    ldmia r0!, {r4-r11}
+    msr psp, r0
+    pop {r0, lr}
+    cpsie i
+    bx lr
