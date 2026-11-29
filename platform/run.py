@@ -40,6 +40,13 @@ def main():
                                 break
                             status = match.group(1)
         finally:
+            if status is not None and guest.poll() is None:
+                # Let a guest that exits immediately after printing report
+                # its natural status before terminating a parked firmware.
+                try:
+                    guest.wait(timeout=0.05)
+                except subprocess.TimeoutExpired:
+                    pass
             if guest.poll() is None:
                 guest.terminate()
             try:
