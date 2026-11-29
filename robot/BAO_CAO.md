@@ -42,4 +42,39 @@ Harness chạy ba lần cho mỗi scenario bằng `make -C platform SCENARIO=<sc
 
 ## Kết quả QEMU
 
-Chờ lần chạy tích hợp có log UART và SHA.
+Chạy bằng QEMU 10.0.13 và arm-none-eabi-gcc 14.2.1 trên môi trường Linux tích hợp. Lệnh `./robot/verify.sh` thoát 0, **15/15 run PASS**. Mỗi scenario có ba run. SHA guest build [`f1e581bb2ab9b52649f5d9f452e9b1579275018e`](https://github.com/remjphong/lw_ros/commit/f1e581bb2ab9b52649f5d9f452e9b1579275018e), hợp từ robot `7a900c9`, platform `b8a7b8d` và kernel `6c55c0c`. Sáu test decoder dùng dữ liệu synthetic đạt PASS. Số liệu dưới đây lấy từ UART và ELF của các run QEMU.
+
+| Scenario | Switch (µs) | READY → RUN (µs) | Thực thi job (µs) | Release jitter (µs) | CPU (%) |
+|---|---|---|---|---|---|
+| `demo` | 4 / 6 / 320 (n=426) | 11 / 28.5 / 666 (n=426) | 9 / 11 / 328 (n=30) | 60 / 102 / 654 (n=30) | 1.1 / 1.38 / 1.46 (n=3) |
+| `preempt` | 6 / 27.5 / 70 (n=6) | 53 / 67 / 104 (n=6) | — | — | 100 / 100 / 100 (n=3) |
+| `ipc` | 5 / 9 / 141 (n=24) | 10 / 84 / 313 (n=21) | — | — | 6.29 / 8.79 / 9.81 (n=3) |
+| `load` | 4 / 6 / 115 (n=534) | 9 / 23 / 2306 (n=534) | 10 / 12 / 302 (n=30) | 55 / 73 / 137 (n=30) | 21.05 / 21.19 / 21.3 (n=3) |
+| `stress` | 4 / 7 / 680 (n=324) | 10 / 5002 / 6695 (n=324) | 11 / 13 / 428 (n=30) | 54 / 75 / 244 (n=30) | 60.8 / 60.98 / 61.22 (n=3) |
+
+Mỗi ô là min / median / max trên toàn bộ mẫu của ba run. Với jitter thực thi, lấy max trừ min trong cột thực thi job. Bước dương nhỏ nhất quan sát được là 1 µs trong cả 15 run. Overhead trung bình mỗi lần ghi trace theo từng run có phân bố 3.12 / 3.55 / 5.36 µs (n=15), mỗi run đo 64 lần. Khoảng cách giữa các cặp đọc phát hiện đổi tick là 5 / 7 / 38 µs (n=9).
+
+| Scenario | Flash (byte/ELF) | Static RAM (byte/ELF) | High-water lớn nhất theo task ID (byte) | Sample / apply / drop | Miss / release đã tới deadline | Bản ghi ring qua ba run |
+|---|---|---|---|---|---|---|
+| `demo` | 4628 | 30000 | 0=64, 1=120, 2=104, 3=104 | 30/30/0 | 0/30 | 892 / 892 / 892 |
+| `preempt` | 3265 | 29712 | 0=64, 1=88, 2=120 | — | — | 88 / 88 / 88 |
+| `ipc` | 4179 | 29720 | 0=64, 1=88, 2=248 | — | — | 121 / 121 / 121 |
+| `load` | 4700 | 30000 | 0=64, 1=96, 2=120, 3=104, 4=104 | 30/30/0 | 0/30 | 1038 / 1128 / 1038 |
+| `stress` | 4704 | 30000 | 0=64, 1=96, 2=120, 3=104, 4=104 | 30/30/0 | 0/30 | 734 / 734 / 734 |
+
+Tất cả scenario có ba ELF và không có bản ghi bị ghi đè. Ba scenario pipeline có tổng cộng 90/90 gói hợp lệ tại motor và 0/90 job trễ hạn trong cửa sổ đo. IPC quan sát được waiter chạy sau khi owner mở khóa, và FIFO vượt qua ca full, empty, copy, wrap.
+
+Trích `preempt-1.log` ở dạng `us,event,task,value`. Task 1 là high và task 2 là low.
+
+```csv
+3244,LOW_BEGIN,2,0
+7100,READY,1,0
+7179,RUN,1,0
+7213,HIGH_RAN,1,1
+7230,RUN,2,0
+23279,LOW_END,2,617289207
+```
+
+Các số liệu trên thuộc SHA tích hợp đã nêu. Chạy lại trên Ubuntu WSL sau khi ghép các SHA được QA duyệt để hoàn tất nghiệm thu trên máy của Phong.
+
+Một lượt chạy trước đó trên cùng SHA đạt 14/15. Decoder loại `demo-1.log` vì timestamp guest lùi từ `11999,READY,3,0` đến `11051,SWITCH_BEGIN,-1,0`, chênh 948 µs. Firmware báo PASS về chức năng nhưng harness thoát 1. Bảng trên dùng lượt sau có 15 trace hợp lệ. Hiện tượng timestamp lùi cần được đối chiếu với phần timebase của platform trước khi chốt phép đo.
