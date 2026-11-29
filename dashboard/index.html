@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0d2931">
+  <title>RobotOS · Phân tích trace QEMU</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M8 13h2l2-5 2 8 1-4h2"/></symbol>
+    <symbol id="wave" viewBox="0 0 24 24"><path d="M2 13h5l2-8 4 15 3-11 2 4h4"/></symbol>
+    <symbol id="measure" viewBox="0 0 24 24"><path d="M3 20h18M5 16v-5m5 5V6m5 10V9m5 7V3"/></symbol>
+    <symbol id="log" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 18l9 5 9-5"/></symbol>
+  </svg>
+  <header class="top">
+    <div class="wrap bar">
+      <a class="brand" href="#main"><span class="brandmark"><svg><use href="#chip"/></svg></span>Robot<span class="brand-os">OS</span></a>
+      <div class="machine"><span class="machine-dot"></span> QEMU <span class="slash">/</span> Cortex-M3</div>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <div class="intro">
+      <div><h1>Phân tích trace QEMU</h1><p id="summary" aria-live="polite"></p></div>
+      <div class="filters">
+        <label for="scenario">Kịch bản<select id="scenario"></select></label>
+        <label for="run">Lần chạy<select id="run"></select></label>
+      </div>
+    </div>
+    <section class="panel timeline" aria-labelledby="timeline-title">
+      <div class="section-head"><span class="icon"><svg><use href="#wave"/></svg></span><h2 id="timeline-title">Dòng thời gian tác vụ</h2></div>
+      <div id="chart" aria-label="Biểu đồ trace theo thời gian guest"></div>
+      <div class="transport">
+        <button type="button" id="play">Phát</button>
+        <label class="sr-only" for="cursor">Di chuyển con trỏ thời gian</label>
+        <input id="cursor" type="range" min="0" value="0">
+        <output id="readout" for="cursor"></output>
+      </div>
+    </section>
+    <section class="metrics-section" aria-labelledby="metrics-title">
+      <div class="section-head"><span class="icon"><svg><use href="#measure"/></svg></span><h2 id="metrics-title">Chỉ số hiệu năng</h2></div>
+      <div id="metrics"></div>
+    </section>
+    <section class="panel event-panel" aria-labelledby="events-title">
+      <div class="section-head"><span class="icon"><svg><use href="#log"/></svg></span><h2 id="events-title">Nhật ký sự kiện</h2></div>
+      <div id="events" tabindex="0" aria-label="Bảng sự kiện"></div>
+    </section>
+    <footer><svg aria-hidden="true"><use href="#layers"/></svg><div><h2>Nguồn dữ liệu</h2><div id="provenance"></div></div></footer>
+  </main>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
