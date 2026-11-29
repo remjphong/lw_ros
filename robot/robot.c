@@ -50,7 +50,10 @@ static int create(void (*entry)(void *), uint8_t priority)
 
 #if SCENARIO_demo || SCENARIO_load || SCENARIO_stress
 
-enum { PERIOD = 20, PIPELINE_JOBS = 10, WINDOW_TICKS = 220, POLL_TICKS = 5 };
+enum {
+    PERIOD = 20, PIPELINE_JOBS = 10, WINDOW_TICKS = 220, POLL_TICKS = 5,
+    TICK_US = 1000
+};
 typedef struct {
     uint32_t seq;
     int32_t value;
@@ -150,7 +153,7 @@ static void sensor(void *arg)
         tick = os_ticks();
         now = port_us();
         port_restore(prior);
-        if (tick - previous_tick == 1 && now - previous_us < 1000)
+        if (tick - previous_tick == 1 && now - previous_us < TICK_US)
             break;
         previous_tick = tick;
         previous_us = now;
@@ -158,10 +161,12 @@ static void sensor(void *arg)
     trace_mark("ANCHOR_SPAN", sensor_id, now - previous_us);
 
     const uint32_t start_tick = tick + 10;
-    const uint32_t start_us = previous_us + (now - previous_us) / 2 + 10000;
+    /* port_us() advances its millisecond epoch at SysTick. Align the tick
+       observation to that epoch even if the ISR resumed the task mid-tick. */
+    const uint32_t start_us = now - now % TICK_US + 10 * TICK_US;
     const uint32_t end_tick = start_tick + WINDOW_TICKS;
     trace_mark("WINDOW_START", sensor_id, start_us);
-    trace_mark("WINDOW_END", sensor_id, start_us + WINDOW_TICKS * 1000);
+    trace_mark("WINDOW_END", sensor_id, start_us + WINDOW_TICKS * TICK_US);
 
     for (uint32_t seq = 0; seq < PIPELINE_JOBS; ++seq) {
         os_sleep_until(start_tick + seq * PERIOD);
