@@ -38,12 +38,16 @@ def scheduler_fixture():
     return rows, switch
 
 
-def synthetic_demo():
+def synthetic_demo(scenario="demo"):
     rows, switch = scheduler_fixture()
     start = 10000
     rows.extend([(2, "ANCHOR_SPAN", 1, 2), (3, "WINDOW_START", 1, start),
                  (4, "WINDOW_END", 1, start + 220000)])
     switch(5, 0, wake=False)
+    def background(stamp):
+        switch(stamp, 4, requeue=True)
+        switch(stamp + (6000 if scenario == "stress" else 2000), 0, wake=False)
+
     for seq, command in enumerate(COMMANDS):
         release = start + seq * 20000
         switch(release, 1, requeue=True)
@@ -61,11 +65,17 @@ def synthetic_demo():
                      (release + 40, "STAGE_END", 3, seq),
                      (release + 40, "DONE", 3, seq)])
         switch(release + 45, 0, wake=False)
+        if scenario != "demo":
+            background(release + 100)
+            background(release + 10100)
+    if scenario != "demo":
+        background(start + 200100)
+        background(start + 210100)
     switch(start + 221000, 1, requeue=True)
     rows.extend([(start + 221006, name, task, value)
                  for name, task, value in (("SAMPLES", 1, 10), ("APPLIED", 3, 10),
                                            ("DROPPED", 3, 0))])
-    return fixture("demo", rows)
+    return fixture(scenario, rows)
 
 
 def synthetic_preempt():
@@ -113,6 +123,31 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(report["memory"]["static_ram"], 84)
         self.assertEqual(report["deadline_miss"]["n"], 10)
         self.assertEqual(report["deadline_miss"]["missed"], 0)
+
+    def test_stage_must_be_running_in_record_order(self):
+        text = synthetic_demo()
+        for corrupt in (
+            text.replace("STAGE_BEGIN,2,", "STAGE_BEGIN,99,")
+                .replace("STAGE_END,2,", "STAGE_END,99,"),
+            text.replace("10018,SWITCH_END,-1,0\n10019,STAGE_BEGIN,2,0",
+                         "10018,STAGE_BEGIN,2,0\n10018,SWITCH_END,-1,0"),
+        ):
+            with self.assertRaisesRegex(InvalidTrace, "was not running"):
+                decode(corrupt, "demo", synthetic=True)
+        decode(text.replace("10019,STAGE_BEGIN", "10018,STAGE_BEGIN"), "demo", synthetic=True)
+
+    def test_background_budget_from_actual_dispatch(self):
+        for scenario, budget in (("load", 2000), ("stress", 6000)):
+            text = synthetic_demo(scenario)
+            report = decode(text, scenario, synthetic=True)
+            self.assertEqual(report["background"]["cpu_us"]["median"], budget - 4)
+            for other in ({"demo", "load", "stress"} - {scenario}):
+                with self.assertRaises(InvalidTrace):
+                    decode(text.replace(f"SCENARIO {scenario}", f"SCENARIO {other}"),
+                           other, synthetic=True)
+            with self.assertRaisesRegex(InvalidTrace, "separately dispatched"):
+                decode(synthetic_demo().replace("SCENARIO demo", f"SCENARIO {scenario}"),
+                       scenario, synthetic=True)
 
     def test_preempt_and_ipc(self):
         for scenario, text in (("preempt", synthetic_preempt()), ("ipc", synthetic_ipc())):
